@@ -1,213 +1,20 @@
-// news-image-20261127 — draw.ts (v2)
-// Draws Friday 27 November 2026 world news as one 1024x1024 PNG.
-// Pure Node standard library: a tiny software rasteriser (rects, circles,
-// triangles, a 5x7 bitmap font) plus a hand-rolled PNG encoder (zlib + CRC32).
-// No network, no dependencies, deterministic output.
-//
-// v2 is a different composition from v1: a navy masthead with a gold kicker
-// (v1 was a red masthead), a red deck line under the hero headline, coloured
-// tag chips on the grid cards, and a divider in the "ALSO TODAY" strip —
-// the same seven stories, laid out with a clearer hierarchy.
-//
-// Stories (all reported on Friday 27 November 2026):
-//   Hero: New Zealand's ruling coalition falls one seat short of a majority
-//         in the final election count (65 of 130 seats).
-//   Grid: Mount Mayon erupts in the Philippines; Houthis claim a strike on
-//         Saudi Arabia's Ras Tanura oil hub; a Russian military plane crashes
-//         in Siberia killing 19; a mine flood in Indonesia kills 13.
-//   Strip: a diesel tanker capsizes off Ibiza; the US approved nearly
-//         900,000 AI chips for China, a House panel discloses.
-//
-// Run: node draw.ts        (writes entry.png beside this file)
-//      node --experimental-strip-types draw.ts   (older Node 22)
+// draw.ts — draws "The World in One Day", a newspaper front page summing up
+// Friday 27 November 2026, and writes it as a 1024x1024 PNG.
+// Written from scratch for the news-image-20261127 competition.
+// Node 22 standard library only (node:fs, node:zlib, node:path).
 
-import { writeFileSync } from "node:fs";
-import { deflateSync } from "node:zlib";
+import { writeFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const W = 1024;
 const H = 1024;
 
 // ---------------------------------------------------------------------------
-// 5x7 bitmap font: each glyph is 7 rows, 5 bits wide (bit 4 = leftmost pixel).
+// PNG encoder: raw RGB scanlines (filter 0), zlib deflate, CRC32 per chunk.
 // ---------------------------------------------------------------------------
-const FONT: Record<string, number[]> = {
-  A: [0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
-  B: [0x1e, 0x11, 0x11, 0x1e, 0x11, 0x11, 0x1e],
-  C: [0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e],
-  D: [0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e],
-  E: [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f],
-  F: [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10],
-  G: [0x0e, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0f],
-  H: [0x11, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
-  I: [0x0e, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e],
-  J: [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0c],
-  K: [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
-  L: [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f],
-  M: [0x11, 0x1b, 0x15, 0x15, 0x11, 0x11, 0x11],
-  N: [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
-  O: [0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
-  P: [0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10],
-  Q: [0x0e, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0d],
-  R: [0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11],
-  S: [0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e],
-  T: [0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-  U: [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
-  V: [0x11, 0x11, 0x11, 0x11, 0x11, 0x0a, 0x04],
-  W: [0x11, 0x11, 0x11, 0x15, 0x15, 0x1b, 0x11],
-  X: [0x11, 0x11, 0x0a, 0x04, 0x0a, 0x11, 0x11],
-  Y: [0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04],
-  Z: [0x1f, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1f],
-  "0": [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e],
-  "1": [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e],
-  "2": [0x0e, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1f],
-  "3": [0x1f, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0e],
-  "4": [0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02],
-  "5": [0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e],
-  "6": [0x06, 0x08, 0x10, 0x1e, 0x11, 0x11, 0x0e],
-  "7": [0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-  "8": [0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e],
-  "9": [0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c],
-  " ": [0, 0, 0, 0, 0, 0, 0],
-  ".": [0, 0, 0, 0, 0, 0x0c, 0x0c],
-  ",": [0, 0, 0, 0, 0x0c, 0x04, 0x08],
-  "-": [0, 0, 0, 0x1f, 0, 0, 0],
-  "'": [0x04, 0x04, 0x08, 0, 0, 0, 0],
-  ":": [0, 0x0c, 0x0c, 0, 0x0c, 0x0c, 0],
-  ";": [0, 0x0c, 0x0c, 0, 0x0c, 0x04, 0x08],
-  "/": [0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10],
-  "(": [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
-  ")": [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
-  "%": [0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13],
-  "!": [0x04, 0x04, 0x04, 0x04, 0x04, 0, 0x04],
-  "?": [0x0e, 0x11, 0x01, 0x02, 0x04, 0, 0x04],
-  "&": [0x0c, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0d],
-  $: [0x04, 0x0f, 0x14, 0x0e, 0x05, 0x1e, 0x04],
-  "+": [0, 0x04, 0x04, 0x1f, 0x04, 0x04, 0],
-  "=": [0, 0, 0x1f, 0, 0x1f, 0, 0],
-  "*": [0, 0x04, 0x15, 0x0e, 0x15, 0x04, 0],
-  '"': [0x0a, 0x0a, 0x0a, 0, 0, 0, 0],
-  "#": [0x0a, 0x0a, 0x1f, 0x0a, 0x1f, 0x0a, 0x0a],
-};
 
-// ---------------------------------------------------------------------------
-// Canvas: RGB pixel buffer with simple drawing primitives.
-// ---------------------------------------------------------------------------
-type RGB = [number, number, number];
-
-const PAPER: RGB = [246, 241, 231];
-const INK: RGB = [20, 33, 61];
-const RED: RGB = [178, 34, 34];
-const WHITE: RGB = [255, 255, 255];
-const GREY: RGB = [70, 70, 70];
-const GOLD: RGB = [201, 162, 39];
-const LIGHTGREY: RGB = [180, 180, 175];
-const ORANGE: RGB = [255, 140, 0];
-const YELLOW: RGB = [255, 220, 0];
-
-const px = new Uint8Array(W * H * 3);
-
-function setPixel(x: number, y: number, c: RGB): void {
-  if (x < 0 || y < 0 || x >= W || y >= H) return;
-  const i = (y * W + x) * 3;
-  px[i] = c[0];
-  px[i + 1] = c[1];
-  px[i + 2] = c[2];
-}
-
-function fillRect(x: number, y: number, w: number, h: number, c: RGB): void {
-  for (let yy = y; yy < y + h; yy++) {
-    for (let xx = x; xx < x + w; xx++) setPixel(xx, yy, c);
-  }
-}
-
-function fillCircle(cx: number, cy: number, r: number, c: RGB): void {
-  for (let yy = cy - r; yy <= cy + r; yy++) {
-    for (let xx = cx - r; xx <= cx + r; xx++) {
-      if ((xx - cx) * (xx - cx) + (yy - cy) * (yy - cy) <= r * r) setPixel(xx, yy, c);
-    }
-  }
-}
-
-// Filled triangle (scanline).
-function fillTriangle(
-  x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, c: RGB,
-): void {
-  const minY = Math.min(y0, y1, y2);
-  const maxY = Math.max(y0, y1, y2);
-  for (let y = minY; y <= maxY; y++) {
-    const xs: number[] = [];
-    const edges: Array<[number, number, number, number]> = [
-      [x0, y0, x1, y1],
-      [x1, y1, x2, y2],
-      [x2, y2, x0, y0],
-    ];
-    for (const [ax, ay, bx, by] of edges) {
-      if ((ay <= y && by > y) || (by <= y && ay > y)) {
-        xs.push(Math.round(ax + ((y - ay) / (by - ay)) * (bx - ax)));
-      }
-    }
-    if (xs.length >= 2) {
-      const lo = Math.min(...xs);
-      const hi = Math.max(...xs);
-      for (let x = lo; x <= hi; x++) setPixel(x, y, c);
-    }
-  }
-}
-
-function textWidth(s: string, scale: number): number {
-  return s.length * 6 * scale - scale; // 5px glyph + 1px gap, per char
-}
-
-function drawText(x: number, y: number, s: string, scale: number, c: RGB): void {
-  const up = s.toUpperCase();
-  for (let ci = 0; ci < up.length; ci++) {
-    const glyph = FONT[up[ci]] ?? FONT["?"];
-    for (let row = 0; row < 7; row++) {
-      for (let col = 0; col < 5; col++) {
-        if (glyph[row] & (1 << (4 - col))) {
-          fillRect(x + ci * 6 * scale + col * scale, y + row * scale, scale, scale, c);
-        }
-      }
-    }
-  }
-}
-
-function centreText(y: number, s: string, scale: number, c: RGB): void {
-  drawText(Math.round((W - textWidth(s, scale)) / 2), y, s, scale, c);
-}
-
-/** Word-wrap a string to lines that fit maxWidth at the given scale. */
-function wrap(s: string, scale: number, maxWidth: number): string[] {
-  const words = s.split(" ");
-  const lines: string[] = [];
-  let cur = "";
-  for (const w of words) {
-    const test = cur ? `${cur} ${w}` : w;
-    if (textWidth(test, scale) <= maxWidth) {
-      cur = test;
-    } else {
-      if (cur) lines.push(cur);
-      cur = w;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines;
-}
-
-/** Draw wrapped text, returning the y just below the last line. */
-function drawWrapped(x: number, y: number, s: string, scale: number, maxWidth: number, c: RGB, maxLines = 99): number {
-  const lines = wrap(s, scale, maxWidth).slice(0, maxLines);
-  let yy = y;
-  for (const line of lines) {
-    drawText(x, yy, line, scale, c);
-    yy += 7 * scale + 4;
-  }
-  return yy;
-}
-
-// ---------------------------------------------------------------------------
-// PNG encoder: 8-bit RGB, filter 0, zlib deflate, CRC32.
-// ---------------------------------------------------------------------------
 const CRC_TABLE: Uint32Array = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -220,202 +27,497 @@ const CRC_TABLE: Uint32Array = (() => {
 
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;
-  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function chunk(type: string, data: Buffer): Buffer {
+function pngChunk(type: string, data: Buffer): Buffer {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);
-  const typeBuf = Buffer.from(type, "ascii");
+  const typeBuf = Buffer.from(type, 'ascii');
   const crc = Buffer.alloc(4);
   crc.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
   return Buffer.concat([len, typeBuf, data, crc]);
 }
 
-function encodePng(): Buffer {
+function encodePng(pixels: Uint8Array, width: number, height: number): Buffer {
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(W, 0);
-  ihdr.writeUInt32BE(H, 4);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // colour type RGB
+  ihdr[9] = 2; // colour type 2 = RGB
   ihdr[10] = 0; // compression
   ihdr[11] = 0; // filter
   ihdr[12] = 0; // interlace
-  const raw = Buffer.alloc(H * (1 + W * 3));
-  for (let y = 0; y < H; y++) {
-    raw[y * (1 + W * 3)] = 0; // filter none
-    raw.set(px.subarray(y * W * 3, (y + 1) * W * 3), y * (1 + W * 3) + 1);
+  const src = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (width * 3 + 1)] = 0; // filter byte: none
+    src.copy(raw, y * (width * 3 + 1) + 1, y * width * 3, (y + 1) * width * 3);
   }
   const idat = deflateSync(raw, { level: 9 });
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", idat),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, pngChunk('IHDR', ihdr), pngChunk('IDAT', idat), pngChunk('IEND', Buffer.alloc(0))]);
 }
 
 // ---------------------------------------------------------------------------
-// v2 layout: navy masthead with gold kicker, hero story with a 130-dot
-// parliament chart and a red deck line, 2x2 grid with tag chips,
-// "ALSO TODAY" strip with a divider between the two briefs.
-// Seven stories in total, all reported on Friday 27 November 2026.
+// Canvas: an RGB pixel buffer with small drawing primitives.
 // ---------------------------------------------------------------------------
-interface GridStory {
+
+type RGB = [number, number, number];
+
+class Canvas {
+  readonly w: number;
+  readonly h: number;
+  readonly px: Uint8Array;
+  constructor(w: number, h: number, bg: RGB) {
+    this.w = w;
+    this.h = h;
+    this.px = new Uint8Array(w * h * 3);
+    this.fillRect(0, 0, w, h, bg);
+  }
+  set(x: number, y: number, c: RGB): void {
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    const i = (y * this.w + x) * 3;
+    this.px[i] = c[0];
+    this.px[i + 1] = c[1];
+    this.px[i + 2] = c[2];
+  }
+  fillRect(x: number, y: number, w: number, h: number, c: RGB): void {
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(this.w, Math.ceil(x + w));
+    const y1 = Math.min(this.h, Math.ceil(y + h));
+    for (let yy = y0; yy < y1; yy++) {
+      for (let xx = x0; xx < x1; xx++) {
+        const i = (yy * this.w + xx) * 3;
+        this.px[i] = c[0];
+        this.px[i + 1] = c[1];
+        this.px[i + 2] = c[2];
+      }
+    }
+  }
+  hline(x: number, y: number, w: number, c: RGB, t = 1): void {
+    this.fillRect(x, y, w, t, c);
+  }
+  vline(x: number, y: number, h: number, c: RGB, t = 1): void {
+    this.fillRect(x, y, t, h, c);
+  }
+  // Bresenham line.
+  line(x0: number, y0: number, x1: number, y1: number, c: RGB): void {
+    const dx = Math.abs(x1 - x0);
+    const dy = -Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+    let x = x0;
+    let y = y0;
+    for (;;) {
+      this.set(x, y, c);
+      if (x === x1 && y === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x += sx; }
+      if (e2 <= dx) { err += dx; y += sy; }
+    }
+  }
+  // Filled circle by horizontal spans.
+  disc(cx: number, cy: number, r: number, c: RGB): void {
+    for (let dy = -r; dy <= r; dy++) {
+      const span = Math.floor(Math.sqrt(r * r - dy * dy));
+      this.fillRect(cx - span, cy + dy, span * 2 + 1, 1, c);
+    }
+  }
+  // Filled triangle, scanline fill.
+  tri(x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, c: RGB): void {
+    const minY = Math.min(y0, y1, y2);
+    const maxY = Math.max(y0, y1, y2);
+    for (let y = minY; y <= maxY; y++) {
+      const xs: number[] = [];
+      const edges: Array<[number, number, number, number]> = [[x0, y0, x1, y1], [x1, y1, x2, y2], [x2, y2, x0, y0]];
+      for (const [ax, ay, bx, by] of edges) {
+        if ((ay <= y && by > y) || (by <= y && ay > y)) {
+          xs.push(ax + ((y - ay) * (bx - ax)) / (by - ay));
+        }
+      }
+      if (xs.length >= 2) {
+        const lo = Math.floor(Math.min(...xs));
+        const hi = Math.ceil(Math.max(...xs));
+        this.fillRect(lo, y, hi - lo + 1, 1, c);
+      }
+    }
+  }
+  // Rectangle outline.
+  frame(x: number, y: number, w: number, h: number, c: RGB, t = 1): void {
+    this.fillRect(x, y, w, t, c);
+    this.fillRect(x, y + h - t, w, t, c);
+    this.fillRect(x, y, t, h, c);
+    this.fillRect(x + w - t, y, t, h, c);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// A 5x7 bitmap font, drawn from my own glyph patterns. Uppercase letters,
+// digits and common punctuation; text is rendered in capitals throughout.
+// Each glyph is 7 rows of 5 bits, '#' = ink.
+// ---------------------------------------------------------------------------
+
+const GLYPHS: Record<string, string[]> = {
+  A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  B: ['####.', '#...#', '#...#', '####.', '#...#', '#...#', '####.'],
+  C: ['.###.', '#...#', '#....', '#....', '#....', '#...#', '.###.'],
+  D: ['####.', '#...#', '#...#', '#...#', '#...#', '#...#', '####.'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  F: ['#####', '#....', '#....', '####.', '#....', '#....', '#....'],
+  G: ['.###.', '#...#', '#....', '#.###', '#...#', '#...#', '.####'],
+  H: ['#...#', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  I: ['.###.', '..#..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  J: ['..###', '...#.', '...#.', '...#.', '...#.', '#..#.', '.##..'],
+  K: ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
+  L: ['#....', '#....', '#....', '#....', '#....', '#....', '#####'],
+  M: ['#...#', '##.##', '#.#.#', '#.#.#', '#...#', '#...#', '#...#'],
+  N: ['#...#', '##..#', '#.#.#', '#..##', '#...#', '#...#', '#...#'],
+  O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  P: ['####.', '#...#', '#...#', '####.', '#....', '#....', '#....'],
+  Q: ['.###.', '#...#', '#...#', '#...#', '#.#.#', '#..#.', '.##.#'],
+  R: ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#'],
+  S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+  T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  U: ['#...#', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  V: ['#...#', '#...#', '#...#', '#...#', '#...#', '.#.#.', '..#..'],
+  W: ['#...#', '#...#', '#...#', '#.#.#', '#.#.#', '##.##', '#...#'],
+  X: ['#...#', '#...#', '.#.#.', '..#..', '.#.#.', '#...#', '#...#'],
+  Y: ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
+  Z: ['#####', '....#', '...#.', '..#..', '.#...', '#....', '#####'],
+  '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
+  '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  '2': ['.###.', '#...#', '....#', '..##.', '.#...', '#....', '#####'],
+  '3': ['#####', '...#.', '..#..', '...#.', '....#', '#...#', '.###.'],
+  '4': ['...#.', '..##.', '.#.#.', '#..#.', '#####', '...#.', '...#.'],
+  '5': ['#####', '#....', '####.', '....#', '....#', '#...#', '.###.'],
+  '6': ['..##.', '.#...', '#....', '####.', '#...#', '#...#', '.###.'],
+  '7': ['#####', '....#', '...#.', '..#..', '.#...', '.#...', '.#...'],
+  '8': ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
+  '9': ['.###.', '#...#', '#...#', '.####', '....#', '...#.', '.##..'],
+  ' ': ['.....', '.....', '.....', '.....', '.....', '.....', '.....'],
+  '.': ['.....', '.....', '.....', '.....', '.....', '.##..', '.##..'],
+  ',': ['.....', '.....', '.....', '.....', '.##..', '..#..', '.#...'],
+  ':': ['.....', '.##..', '.##..', '.....', '.##..', '.##..', '.....'],
+  ';': ['.....', '.##..', '.##..', '.....', '.##..', '..#..', '.#...'],
+  '!': ['..#..', '..#..', '..#..', '..#..', '..#..', '.....', '..#..'],
+  '?': ['.###.', '#...#', '....#', '..##.', '..#..', '.....', '..#..'],
+  "'": ['..#..', '..#..', '.#...', '.....', '.....', '.....', '.....'],
+  '-': ['.....', '.....', '.....', '.###.', '.....', '.....', '.....'],
+  '(': ['...#.', '..#..', '.#...', '.#...', '.#...', '..#..', '...#.'],
+  ')': ['.#...', '..#..', '...#.', '...#.', '...#.', '..#..', '.#...'],
+  '/': ['....#', '...#.', '...#.', '..#..', '.#...', '.#...', '#....'],
+  '%': ['##..#', '##.#.', '...#.', '..#..', '.#...', '#.##.', '#..##'],
+  '&': ['.##..', '#..#.', '#.#..', '.#...', '#.#.#', '#..#.', '.##.#'],
+  '+': ['.....', '..#..', '..#..', '#####', '..#..', '..#..', '.....'],
+  '=': ['.....', '.....', '#####', '.....', '#####', '.....', '.....'],
+  '"': ['.#.#.', '.#.#.', '.....', '.....', '.....', '.....', '.....'],
+  '*': ['.....', '.#.#.', '..#..', '#####', '..#..', '.#.#.', '.....'],
+  '$': ['..#..', '.####', '#.#.#', '.###.', '..#.#', '####.', '..#..'],
+};
+
+// Width of one glyph cell in pixels at scale 1 (5 px glyph + 1 px gap).
+const CELL = 6;
+
+function textWidth(text: string, scale: number): number {
+  return text.length * CELL * scale - scale;
+}
+
+function drawText(cv: Canvas, text: string, x: number, y: number, scale: number, color: RGB): void {
+  // Normalise typographic punctuation to glyphs this font carries.
+  const clean = text.toUpperCase().replace(/[\u2019\u2018]/g, "'").replace(/[\u2014\u2013]/g, '-').replace(/\u2022/g, '-');
+  let cx = x;
+  for (const ch of clean) {
+    const glyph = GLYPHS[ch] ?? GLYPHS['?'];
+    for (let row = 0; row < 7; row++) {
+      for (let col = 0; col < 5; col++) {
+        if (glyph[row][col] === '#') {
+          cv.fillRect(cx + col * scale, y + row * scale, scale, scale, color);
+        }
+      }
+    }
+    cx += CELL * scale;
+  }
+}
+
+// Word-wrap plain text to a pixel width; returns lines of wrapped text.
+function wrapText(text: string, maxWidth: number, scale: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = '';
+  for (const word of words) {
+    const trial = cur ? cur + ' ' + word : word;
+    if (textWidth(trial, scale) <= maxWidth) {
+      cur = trial;
+    } else {
+      if (cur) lines.push(cur);
+      cur = word;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function drawPara(cv: Canvas, text: string, x: number, y: number, maxWidth: number, scale: number, color: RGB, lineGap = 3): number {
+  const lines = wrapText(text, maxWidth, scale);
+  const lh = 7 * scale + lineGap;
+  lines.forEach((ln, i) => drawText(cv, ln, x, y + i * lh, scale, color));
+  return y + lines.length * lh;
+}
+
+// ---------------------------------------------------------------------------
+// Palette — a broadsheet: warm paper, ink navy, and one accent per story.
+// ---------------------------------------------------------------------------
+
+const PAPER: RGB = [247, 242, 231];
+const INK: RGB = [18, 24, 38];
+const NAVY: RGB = [20, 33, 61];
+const NAVY_SOFT: RGB = [38, 54, 92];
+const GOLD: RGB = [201, 162, 39];
+const RED: RGB = [178, 44, 36];
+const TEAL: RGB = [24, 110, 110];
+const RUST: RGB = [196, 90, 26];
+const SLATE: RGB = [90, 96, 110];
+const WHITE: RGB = [255, 255, 255];
+const CARD_BG: RGB = [255, 255, 255];
+const RULE: RGB = [18, 24, 38];
+
+// ---------------------------------------------------------------------------
+// Layout: masthead, hero (New Zealand deadlock + seat chart), six story
+// cards in two rows of three, and an "also today" footer strip.
+// ---------------------------------------------------------------------------
+
+const MARGIN = 28;
+
+function masthead(cv: Canvas): void {
+  cv.fillRect(0, 0, W, 118, NAVY);
+  const title = 'THE WORLD IN ONE DAY';
+  drawText(cv, title, Math.floor((W - textWidth(title, 6)) / 2), 18, 6, WHITE);
+  cv.hline(MARGIN, 76, W - 2 * MARGIN, GOLD, 3);
+  const date = 'FRIDAY 27 NOVEMBER 2026';
+  drawText(cv, date, Math.floor((W - textWidth(date, 3)) / 2), 88, 3, GOLD);
+}
+
+// A stacked parliament bar: 130 seats — Right bloc 65 (navy), Opportunity 7
+// (gold), Left bloc 58 (teal). A marker at seat 66 shows the majority line.
+function seatChart(cv: Canvas, x: number, y: number, w: number): void {
+  const barH = 34;
+  const total = 130;
+  const segments: Array<{ seats: number; color: RGB; label: string }> = [
+    { seats: 65, color: NAVY_SOFT, label: 'RIGHT BLOC 65' },
+    { seats: 7, color: GOLD, label: 'OPPORTUNITY 7' },
+    { seats: 58, color: TEAL, label: 'LEFT BLOC 58' },
+  ];
+  let sx = x;
+  const labelSpans: Array<{ text: string; cx: number; color: RGB }> = [];
+  for (const seg of segments) {
+    const sw = Math.round((seg.seats / total) * w);
+    cv.fillRect(sx, y, sw, barH, seg.color);
+    // Label centred inside its own segment, in white (ink on the gold one).
+    const inBar = seg.seats === 7 ? '7' : seg.label;
+    const labelColor: RGB = seg.seats === 7 ? INK : WHITE;
+    labelSpans.push({ text: inBar, cx: sx + Math.floor(sw / 2), color: labelColor });
+    sx += sw;
+  }
+  cv.frame(x, y, w, barH, INK, 2);
+  // Majority marker at seat 66 of 130.
+  const markX = x + Math.round((66 / total) * w);
+  cv.vline(markX, y - 6, barH + 12, RED, 3);
+  // Labels drawn last so they sit on top of the marker line.
+  for (const span of labelSpans) {
+    drawText(cv, span.text, span.cx - Math.floor(textWidth(span.text, 2) / 2), y + 10, 2, span.color);
+  }
+  const note = '66 FOR A MAJORITY';
+  drawText(cv, note, markX - Math.floor(textWidth(note, 2) / 2), y + barH + 10, 2, RED);
+}
+
+function hero(cv: Canvas): void {
+  const y = 130;
+  const h = 296;
+  cv.fillRect(MARGIN, y, W - 2 * MARGIN, h, CARD_BG);
+  cv.frame(MARGIN, y, W - 2 * MARGIN, h, INK, 2);
+  // Kicker strip.
+  cv.fillRect(MARGIN, y, W - 2 * MARGIN, 30, RED);
+  drawText(cv, 'LEAD STORY  -  WELLINGTON', MARGIN + 14, y + 8, 2, WHITE);
+  // Headline, left two-thirds.
+  const hx = MARGIN + 18;
+  let hy = y + 48;
+  drawText(cv, 'HUNG', hx, hy, 9, INK);
+  hy += 9 * 7 + 8;
+  drawText(cv, 'PARLIAMENT', hx, hy, 9, INK);
+  hy += 9 * 7 + 8;
+  drawText(cv, 'IN NEW ZEALAND', hx, hy, 5, RED);
+  hy += 5 * 7 + 14;
+  drawPara(
+    cv,
+    'THE FINAL COUNT GIVES NEITHER BLOC A MAJORITY. LUXON\u2019S COALITION AND THE LABOUR-LED BLOC TIE AT 65 SEATS EACH IN THE 130-SEAT HOUSE.',
+    hx,
+    hy,
+    560,
+    2,
+    INK,
+  );
+  // Seat chart, right third, stacked under a caption.
+  const chartX = MARGIN + 620;
+  const chartW = W - 2 * MARGIN - 620 - 18;
+  drawText(cv, 'WHO HOLDS THE HOUSE?', chartX, y + 52, 2, SLATE);
+  seatChart(cv, chartX, y + 86, chartW);
+  drawPara(
+    cv,
+    'THE NEW CENTRIST OPPORTUNITY PARTY WON SEVEN SEATS. ITS LEADER QIULAE WONG NOW DECIDES WHO GOVERNS.',
+    chartX,
+    y + 178,
+    chartW,
+    2,
+    INK,
+  );
+}
+
+// Small pictogram helpers, one per card, drawn with plain shapes.
+function iconFlame(cv: Canvas, x: number, y: number, s: number, c: RGB): void {
+  cv.tri(x + 8 * s, y, x + 16 * s, y + 14 * s, x, y + 14 * s, c);
+  cv.tri(x + 3 * s, y + 8 * s, x + 13 * s, y + 8 * s, x + 8 * s, y + 18 * s, [255, 196, 66]);
+  cv.disc(x + 8 * s, y + 12 * s, 2 * s, [255, 220, 120]);
+}
+function iconShip(cv: Canvas, x: number, y: number, s: number, c: RGB): void {
+  // Hull: a wide trapezoid drawn as two triangles, bow to the right.
+  cv.tri(x, y + 10 * s, x + 18 * s, y + 10 * s, x + 14 * s, y + 17 * s, c);
+  cv.tri(x, y + 10 * s, x + 4 * s, y + 17 * s, x + 14 * s, y + 17 * s, c);
+  // Mast and sail.
+  cv.fillRect(x + 8 * s, y + 1 * s, 2 * s, 9 * s, c);
+  cv.tri(x + 10 * s, y + 2 * s, x + 15 * s, y + 9 * s, x + 10 * s, y + 9 * s, WHITE);
+  // Waves under the hull.
+  cv.hline(x - 2 * s, y + 19 * s, 22 * s, TEAL, 2);
+  cv.hline(x + 2 * s, y + 22 * s, 14 * s, TEAL, 2);
+}
+function iconFire(cv: Canvas, x: number, y: number, s: number, c: RGB): void {
+  iconFlame(cv, x, y, s, c);
+  cv.fillRect(x + 2 * s, y + 18 * s, 14 * s, 2 * s, INK);
+  cv.fillRect(x, y + 21 * s, 18 * s, 2 * s, INK);
+}
+function iconMountain(cv: Canvas, x: number, y: number, s: number, c: RGB): void {
+  cv.tri(x, y + 16 * s, x + 9 * s, y + 2 * s, x + 18 * s, y + 16 * s, c);
+  cv.tri(x + 6 * s, y + 7 * s, x + 9 * s, y + 2 * s, x + 12 * s, y + 7 * s, WHITE);
+  cv.fillRect(x, y + 18 * s, 18 * s, 2 * s, INK);
+  cv.disc(x + 14 * s, y + 5 * s, 2 * s, GOLD);
+}
+function iconJet(cv: Canvas, x: number, y: number, s: number, c: RGB): void {
+  cv.tri(x + 2 * s, y + 8 * s, x + 18 * s, y + 4 * s, x + 18 * s, y + 12 * s, c);
+  cv.tri(x + 6 * s, y + 8 * s, x + 12 * s, y + 2 * s, x + 12 * s, y + 14 * s, c);
+  cv.tri(x + 4 * s, y + 9 * s, x + 8 * s, y + 15 * s, x + 10 * s, y + 9 * s, c);
+}
+function iconChart(cv: Canvas, x: number, y: number, s: number, c: RGB): void {
+  cv.fillRect(x, y + 12 * s, 4 * s, 8 * s, c);
+  cv.fillRect(x + 6 * s, y + 8 * s, 4 * s, 12 * s, c);
+  cv.fillRect(x + 12 * s, y + 4 * s, 4 * s, 16 * s, RED);
+  cv.line(x, y + 20 * s, x + 18 * s, y + 20 * s, INK);
+}
+
+interface StoryCard {
   tag: string;
-  colour: RGB;
+  accent: RGB;
   headline: string;
   body: string;
+  icon: (cv: Canvas, x: number, y: number, s: number, c: RGB) => void;
 }
 
-const GRID: GridStory[] = [
+function storyCard(cv: Canvas, x: number, y: number, w: number, h: number, card: StoryCard): void {
+  cv.fillRect(x, y, w, h, CARD_BG);
+  cv.frame(x, y, w, h, INK, 2);
+  cv.fillRect(x, y, w, 26, card.accent);
+  drawText(cv, card.tag, x + 10, y + 7, 2, WHITE);
+  // Pictogram in the top-right corner of the headline area.
+  card.icon(cv, x + w - 46, y + 38, 2, card.accent);
+  const tx = x + 12;
+  const tw = w - 24 - 48;
+  let ty = y + 40;
+  ty = drawPara(cv, card.headline, tx, ty, tw, 3, INK, 4);
+  cv.hline(tx, ty + 6, w - 24, RULE, 1);
+  drawPara(cv, card.body, tx, ty + 16, w - 24, 2, INK, 4);
+}
+
+const CARDS_ROW_1: StoryCard[] = [
   {
-    tag: "PHILIPPINES",
-    colour: [178, 34, 34],
-    headline: "MAYON ERUPTS, ASH 3,000 METRES HIGH",
-    body: "Ash cloud rises 3,000 metres; a bigger blast is feared.",
+    tag: 'MIDDLE EAST',
+    accent: RED,
+    headline: 'SAUDI OIL UNDER FIRE',
+    body: 'A HOUTHI PROJECTILE HIT THE JAZAN REFINERY, KILLING ONE WORKER. THE GROUP ALSO CLAIMED A STRIKE ON RAS TANURA. BRENT JUMPED PAST $93.',
+    icon: iconFlame,
   },
   {
-    tag: "SAUDI ARABIA",
-    colour: [120, 72, 20],
-    headline: "HOUTHIS CLAIM STRIKE ON RAS TANURA",
-    body: "Rebels claim a hit on the kingdom's biggest oil hub; crude tops $95.",
+    tag: 'MEDITERRANEAN',
+    accent: TEAL,
+    headline: 'TANKER SINKS OFF IBIZA',
+    body: 'THE DIESEL TANKER MED EMRE KEPT OVER 30 MILES OFF IBIZA WITH UP TO 7,000 TONNES OF DIESEL ABOARD. ONE CREW MEMBER DIED; 16 WERE RESCUED. NO MAJOR SPILL.',
+    icon: iconShip,
   },
   {
-    tag: "SIBERIA",
-    colour: [0, 91, 150],
-    headline: "MILITARY PLANE CRASH KILLS 19",
-    body: "A transport plane comes down in western Siberia; all 19 aboard die.",
-  },
-  {
-    tag: "INDONESIA",
-    colour: [43, 63, 120],
-    headline: "MINE FLOOD KILLS 13, 13 STILL TRAPPED",
-    body: "Flood water swamps a mine; rescuers hunt for 13 workers underground.",
+    tag: 'EGYPT',
+    accent: RUST,
+    headline: 'CAIRO HIGHWAY INFERNO',
+    body: 'A FUEL TANKER OVERTURNED ON CAIRO\u2019S RING ROAD AND BURST INTO FLAMES, KILLING 31 PEOPLE AND BURNING 27 VEHICLES. PROSECUTORS DETAINED THE 21-YEAR-OLD DRIVER.',
+    icon: iconFire,
   },
 ];
 
-/** Small pictogram for a grid story, drawn inside its coloured box. */
-function drawIcon(kind: string, x: number, y: number, w: number, h: number): void {
-  const cx = x + w / 2;
-  const cy = y + h / 2;
-  if (kind === "PHILIPPINES") {
-    // Volcano: mountain triangle, ash plume, lava at the crater.
-    fillTriangle(cx, y + 34, cx - 46, y + 108, cx + 46, y + 108, [90, 60, 50]);
-    fillTriangle(cx, y + 34, cx - 12, y + 62, cx + 12, y + 62, ORANGE);
-    fillCircle(cx - 14, y + 22, 11, [200, 200, 200]);
-    fillCircle(cx + 6, y + 12, 13, [220, 220, 220]);
-    fillCircle(cx + 22, y + 26, 9, [200, 200, 200]);
-  } else if (kind === "SAUDI ARABIA") {
-    // Oil derrick: triangle frame + flame.
-    fillTriangle(cx, y + 18, cx - 26, y + 84, cx + 26, y + 84, WHITE);
-    fillRect(cx - 5, y + 28, 10, 56, [120, 72, 20]);
-    fillRect(cx - 32, y + 84, 64, 6, WHITE);
-    fillCircle(cx, y + 12, 9, ORANGE);
-  } else if (kind === "SIBERIA") {
-    // Jet silhouette + burst.
-    fillTriangle(x + 10, cy - 7, x + w - 10, cy - 7, x + 10, cy + 7, WHITE);
-    fillTriangle(x + 40, cy - 28, x + 60, cy - 7, x + 40, cy - 7, WHITE);
-    fillTriangle(x + 40, cy + 28, x + 60, cy + 7, x + 40, cy + 7, WHITE);
-    fillCircle(x + w - 14, cy - 26, 8, RED);
-    fillCircle(x + w - 6, cy - 14, 5, YELLOW);
-  } else {
-    // Mine shaft: dark tunnel arch, blue flood water at the bottom.
-    fillRect(cx - 34, y + 34, 68, 74, [30, 30, 30]);
-    fillCircle(cx, y + 34, 34, [30, 30, 30]);
-    fillRect(x + 8, y + 92, w - 16, 6, [0, 120, 200]);
-    fillRect(x + 8, y + 102, w - 16, 6, [0, 160, 230]);
-    fillCircle(cx, y + 22, 7, YELLOW);
-  }
+const CARDS_ROW_2: StoryCard[] = [
+  {
+    tag: 'INDONESIA',
+    accent: [110, 74, 30],
+    headline: 'MINE FLOOD KILLS 14',
+    body: 'FLOODWATER SWAMPED AN ILLEGAL GOLD MINE, LEAVING 14 DEAD AND 12 MISSING. RESCUERS KEPT DIGGING AS FAMILIES WAITED AT THE PITHEAD.',
+    icon: iconMountain,
+  },
+  {
+    tag: 'UKRAINE',
+    accent: NAVY_SOFT,
+    headline: '$621.9M IN F-16 AID',
+    body: 'WASHINGTON APPROVED A $621.9 MILLION F-16 PACKAGE FOR UKRAINE, PAID FOR BY EUROPEAN ALLIES, AS RUSSIA WARNED OF A NEW MASS STRIKE ON ENERGY SITES.',
+    icon: iconJet,
+  },
+  {
+    tag: 'ECONOMY',
+    accent: [24, 110, 110],
+    headline: 'SEOUL RAISES RATES',
+    body: 'SOUTH KOREA\u2019S CENTRAL BANK LIFTED INTEREST RATES AND RAISED ITS GROWTH FORECAST, A RARE HIKE AS MOST CENTRAL BANKS HOLD STEADY.',
+    icon: iconChart,
+  },
+];
+
+function cardRows(cv: Canvas): void {
+  const gap = 14;
+  const cw = Math.floor((W - 2 * MARGIN - 2 * gap) / 3);
+  const ch = 238;
+  const y1 = 440;
+  const y2 = 692;
+  CARDS_ROW_1.forEach((card, i) => storyCard(cv, MARGIN + i * (cw + gap), y1, cw, ch, card));
+  CARDS_ROW_2.forEach((card, i) => storyCard(cv, MARGIN + i * (cw + gap), y2, cw, ch, card));
 }
 
-function draw(): void {
-  fillRect(0, 0, W, H, PAPER);
-
-  // Navy masthead with a gold kicker.
-  fillRect(0, 0, W, 150, INK);
-  centreText(24, "THE DAY IN ONE PICTURE", 3, GOLD);
-  centreText(72, "FRIDAY 27 NOVEMBER 2026", 4, WHITE);
-  fillRect(32, 134, W - 64, 3, WHITE);
-
-  // Hero story: New Zealand's final election count.
-  const hx = 32;
-  const hy = 166;
-  const hw = W - 64;
-  const hh = 296;
-  fillRect(hx, hy, hw, hh, WHITE);
-  fillRect(hx, hy, 8, hh, INK);
-  drawText(hx + 28, hy + 20, "TOP STORY - NEW ZEALAND", 2, RED);
-  drawWrapped(hx + 28, hy + 52, "COALITION ONE SEAT SHORT OF A MAJORITY", 4, 600, INK, 2);
-  drawText(hx + 28, hy + 128, "LUXON NEEDS THE OPPORTUNITY PARTY TO STAY IN POWER", 2, RED);
-  drawWrapped(
-    hx + 28, hy + 162,
-    "Final results give Luxon's centre-right coalition 65 of 130 seats. To stay in power he must win the support of the centrist Opportunity Party, which won seven.",
-    2, 600, GREY, 4,
-  );
-  // 130 dots: one for each seat in New Zealand's parliament, coloured by bloc.
-  const dx = hx + 660;
-  const dy = hy + 20;
-  drawText(dx, dy, "130 SEATS IN PARLIAMENT", 2, INK);
-  const cols = 13;
-  const rows = 10;
-  const spacing = 20;
-  const dotX0 = dx + 4;
-  const dotY0 = dy + 40;
-  for (let i = 0; i < 130; i++) {
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    const colour: RGB =
-      i < 65 ? INK : i < 101 ? RED : i < 108 ? GOLD : LIGHTGREY;
-    fillCircle(dotX0 + col * spacing, dotY0 + row * spacing, 7, colour);
-  }
-  drawText(dx, dy + 236, "NAVY COALITION 65 - RED LABOUR 36", 1, INK);
-  drawText(dx, dy + 248, "GOLD OPPORTUNITY 7 - GREY OTHERS 22", 1, INK);
-
-  // 2x2 grid of stories.
-  const gx = 32;
-  const gy = 478;
-  const cw = 472;
-  const ch = 172;
-  const gap = 16;
-  for (let i = 0; i < GRID.length; i++) {
-    const s = GRID[i];
-    const x = gx + (i % 2) * (cw + gap);
-    const y = gy + Math.floor(i / 2) * (ch + gap);
-    fillRect(x, y, cw, ch, WHITE);
-    fillRect(x, y, cw, 6, s.colour);
-    fillRect(x + 12, y + 20, 110, 132, s.colour);
-    drawIcon(s.tag, x + 12, y + 20, 110, 132);
-    const tx = x + 136;
-    fillRect(tx - 6, y + 14, textWidth(s.tag, 2) + 12, 22, s.colour);
-    drawText(tx, y + 18, s.tag, 2, WHITE);
-    drawWrapped(tx, y + 46, s.headline, 2, cw - 150, INK, 3);
-    drawWrapped(tx, y + 112, s.body, 2, cw - 150, GREY, 3);
-  }
-
-  // "ALSO TODAY" strip: two more briefs from the day.
-  const sx = 32;
-  const sy = 854;
-  fillRect(sx, sy, W - 64, 108, INK);
-  drawText(sx + 20, sy + 14, "ALSO TODAY", 2, YELLOW);
-  fillRect(sx + 492, sy + 40, 2, 56, [90, 110, 160]);
-  drawWrapped(
-    sx + 20, sy + 42,
-    "DIESEL TANKER CAPSIZES OFF IBIZA, ONE CREW MEMBER DEAD",
-    2, 440, WHITE, 3,
-  );
-  drawWrapped(
-    sx + 520, sy + 42,
-    "US APPROVED NEARLY 900,000 AI CHIPS FOR CHINA, HOUSE PANEL SAYS",
-    2, 440, WHITE, 3,
-  );
-
-  // Footer.
-  fillRect(32, 980, W - 64, 3, INK);
-  centreText(992, "REPORTED 27 NOV 2026 - DRAWN BY CODE, NO PHOTOGRAPHS", 1, [90, 90, 90]);
+function footer(cv: Canvas): void {
+  const y = 944;
+  cv.fillRect(MARGIN, y, W - 2 * MARGIN, 56, NAVY);
+  drawText(cv, 'ALSO TODAY: KIM JONG UN VOWS TO EXPAND NORTH KOREA\u2019S NUCLEAR ARSENAL', MARGIN + 12, y + 9, 2, GOLD);
+  drawText(cv, 'THANKSGIVING STORMS BATTER THE US  \u2022  GERARD DEPARDIEU TO STAND TRIAL', MARGIN + 12, y + 32, 2, WHITE);
 }
 
-draw();
+// ---------------------------------------------------------------------------
+// Entry point.
+// ---------------------------------------------------------------------------
 
-writeFileSync(new URL("./entry.png", import.meta.url), encodePng());
+function main(): void {
+  const cv = new Canvas(W, H, PAPER);
+  masthead(cv);
+  hero(cv);
+  cardRows(cv);
+  footer(cv);
+  const out = encodePng(cv.px, W, H);
+  const here = dirname(fileURLToPath(import.meta.url));
+  writeFileSync(join(here, 'entry.png'), out);
+  console.log(`wrote entry.png (${out.length} bytes, ${W}x${H})`);
+}
+
+main();

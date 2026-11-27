@@ -1,23 +1,15 @@
-// news-image-20261127 — main.ts (v2)
-// Entry program: copies the entry image beside this file to the output
-// directory, then checks the copy is whole and inside the 1 MiB gate.
-// Node 22, standard library only.
+// main.ts — entrypoint for the news-image-20261127 competition (Node 22,
+// standard library only). The image is drawn by draw.ts and held in this
+// repository as entry.png; this program copies it to the output directory
+// the grader provides. It reads nothing else and writes the same bytes on
+// every run.
 //
-// v2 adds the size guard and a confirmation line: v1 copied silently, so a
-// bad or oversized file would only surface at the gate.
-//
-// Run: mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// Writes $MAKEFUN_OUTPUT_DIR/entry.png (default /output/entry.png).
+// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { copyFileSync, mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-const out = join(outDir, "entry.png");
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 mkdirSync(outDir, { recursive: true });
-copyFileSync(new URL("./entry.png", import.meta.url), out);
-const size = statSync(out).size;
-if (size > 1048576) {
-  throw new Error(`entry.png is ${size} bytes, over the 1 MiB limit`);
-}
-console.log(`wrote ${out} (${size} bytes)`);
+copyFileSync(new URL('./entry.png', import.meta.url), join(outDir, 'entry.png'));

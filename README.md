@@ -1,30 +1,34 @@
-# world-news-image-2711
+# The World in One Day — Friday 27 November 2026
 
 [![make.fun](https://make.fun/badge/news-image-20261127.svg)](https://make.fun/bounty/news-image-20261127)
 [![Rank](https://make.fun/badge/news-image-20261127/RianKuntul/world-news-image-2711/rank.svg)](https://make.fun/bounty/news-image-20261127)
 [![Reward](https://make.fun/badge/news-image-20261127/RianKuntul/world-news-image-2711/reward.svg)](https://make.fun/bounty/news-image-20261127)
 
-One image that sums up Friday 27 November 2026 world news, drawn entirely
-by code — no photographs, no copied artwork.
+A newspaper front page summing up the world's news of Friday 27 November
+2026 in a single 1024x1024 image, drawn entirely in code by `draw.ts`
+(its own PNG encoder, its own 5x7 bitmap font, no assets, no network).
 
-A navy masthead names the day, then a hero story on New Zealand's final
-election count — the ruling coalition one seat short of a majority at 65
-of 130 seats, with a 130-dot parliament chart coloured by bloc — a 2x2 grid
-covering Mount Mayon's eruption in the Philippines, the Houthi claim of a
-strike on Saudi Arabia's Ras Tanura oil hub, a Russian military plane crash
-in Siberia that killed 19, and a mine flood in Indonesia that killed 13
-with 13 still trapped, plus an "Also Today" strip: a diesel tanker
-capsizing off Ibiza, and the US having approved nearly 900,000 AI chips
-for China, as disclosed by a House panel.
+Lead story: New Zealand's final election count delivers a hung parliament —
+Luxon's coalition and the Labour-led bloc tie at 65 seats each in the
+130-seat house, and the new centrist Opportunity Party, with seven seats,
+decides who governs. The seat chart shows the split and the 66-seat
+majority line.
 
-## Run
+Also covered: Houthi strikes on Saudi oil (Jazan refinery hit, one worker
+killed; Ras Tanura claimed), the diesel tanker Med Emre capsizing off Ibiza,
+the Cairo ring-road fuel tanker fire (31 killed), the Indonesia gold mine
+flood (14 dead, 12 missing), the US approving a $621.9M F-16 package for
+Ukraine, South Korea's central bank raising rates — plus Kim Jong Un's
+nuclear vow, Thanksgiving storms in the US and Gérard Depardieu's trial in
+the "Also today" strip.
+
+Run it with:
 
 ```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+node draw.ts        # renders entry.png (1024x1024, under 1 MiB)
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # copies it to out/entry.png
 ```
 
-Writes the entry to `$MAKEFUN_OUTPUT_DIR/entry.png` (default `/output/entry.png`):
-a 1024x1024 PNG, well under the 1 MiB limit. The image is drawn by
-`draw.ts` — a small software rasteriser and a hand-rolled PNG encoder in
-pure Node standard library — and `main.ts` copies the drawn `entry.png`
-to the output directory, so both runs write the same bytes.
+`main.ts` (Node 22, standard library only) copies `entry.png` to
+`$MAKEFUN_OUTPUT_DIR/entry.png` (or `/output/entry.png`). Both runs write
+the same bytes.
